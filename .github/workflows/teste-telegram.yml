@@ -1,0 +1,52 @@
+name: Testar Telegram
+
+on:
+  workflow_dispatch:
+
+jobs:
+  testar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enviar mensagem de teste
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, json, urllib.request
+
+          token = os.environ["BOT_TOKEN"]
+          base = f"https://api.telegram.org/bot{token}"
+
+          def chamar(metodo, dados=None):
+              req = urllib.request.Request(
+                  f"{base}/{metodo}",
+                  data=json.dumps(dados or {}).encode(),
+                  headers={"Content-Type": "application/json"}
+              )
+              with urllib.request.urlopen(req) as resposta:
+                  return json.load(resposta)
+
+          updates = chamar("getUpdates")
+          mensagens = updates.get("result", [])
+          chats = [
+              item["message"]["chat"]["id"]
+              for item in mensagens
+              if item.get("message", {}).get("text") == "/start"
+          ]
+
+          if not chats:
+              raise SystemExit(
+                  "Não encontrei o /start. Abra seu bot no Telegram e envie /start novamente."
+              )
+
+          chat_id = chats[-1]
+          resultado = chamar("sendMessage", {
+              "chat_id": chat_id,
+              "text": "Teste concluído! O GitHub conseguiu enviar mensagens para este Telegram."
+          })
+
+          if not resultado.get("ok"):
+              raise SystemExit("O Telegram não confirmou o envio.")
+
+          print("Mensagem de teste enviada.")
+          PY
