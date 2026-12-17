@@ -1,0 +1,41 @@
+name: Descobrir Chat ID
+
+on:
+  workflow_dispatch:
+
+jobs:
+  descobrir:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar conversa do Telegram
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          import json
+          import urllib.request
+
+          token = os.environ["BOT_TOKEN"]
+          url = f"https://api.telegram.org/bot{token}/getUpdates"
+
+          try:
+              with urllib.request.urlopen(url) as r:
+                  data = json.load(r)
+          except Exception as e:
+              raise SystemExit(
+                  f"Falha ao consultar Telegram: {type(e).__name__}"
+              )
+
+          chats = set()
+          for item in data.get("result", []):
+              msg = item.get("message", {})
+              if msg.get("chat"):
+                  chats.add(str(msg["chat"]["id"]))
+
+          if not chats:
+              raise SystemExit("Nenhuma conversa encontrada. Envie /start ao bot.")
+
+          for chat in chats:
+              print("TELEGRAM_CHAT_ID=" + chat)
+          PY
