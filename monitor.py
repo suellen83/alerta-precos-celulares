@@ -185,13 +185,14 @@ def main():
 
     for modelo, oferta in melhores_ofertas.items():
         mensagem = (
-            f"OFERTA ENCONTRADA!\n\n"
-            f"Celular: {modelo}\n"
-            f"Produto: {oferta['titulo']}\n"
-            f"Preco: R$ {oferta['preco']:.2f}\n"
-            f"Loja: {oferta['loja']}\n"
-            f"Seu preco-alvo: R$ {PRECO_ALVO[modelo]:.2f}"
-        )
+    f"OFERTA ENCONTRADA!\n\n"
+    f"Celular: {modelo}\n"
+    f"Produto: {oferta['titulo']}\n"
+    f"Preco: R$ {oferta['preco']:.2f}\n"
+    f"Loja: {oferta['loja']}\n"
+    f"Seu preco-alvo: R$ {PRECO_ALVO[modelo]:.2f}\n"
+    f"Link: {oferta['link'] or 'Link nao fornecido pelo Apify'}"
+)
 
         enviar_telegram(mensagem)
         print(f"Alerta enviado: {modelo}")
