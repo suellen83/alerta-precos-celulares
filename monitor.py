@@ -30,7 +30,7 @@ def normalizar(texto):
     return texto
 
 def tem_memoria(texto, quantidade):
-    padrao = rf"\b{quantidade}\s*gb\s*(?:de\s*)?ram\b"
+    padrao = rf"\b{quantidade}\s*gb\s*(?:de\s*)?(?:ram|memoria ram)\b"
     return re.search(padrao, texto) is not None
 
 def tem_armazenamento(texto, quantidade):
