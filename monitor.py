@@ -34,7 +34,7 @@ def tem_memoria(texto, quantidade):
     return re.search(padrao, texto) is not None
 
 def tem_armazenamento(texto, quantidade):
-    padrao = rf"\b{quantidade}\s*gb\b"
+    padrao = rf"\b{quantidade}\s*gb\s*(?:de\s*)?(?:armazenamento|interno|rom)?\b"
     return re.search(padrao, texto) is not None
 
 def identificar_modelo(titulo):
