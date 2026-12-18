@@ -26,15 +26,17 @@ LOJAS_CONFIAVEIS = [
 def normalizar(texto):
     texto = str(texto or "").lower()
     texto = unicodedata.normalize("NFD", texto)
-    texto = "".join(c for c in texto if unicodedata.category(c) != "Mn")
-    return texto
+    return "".join(
+        c for c in texto
+        if unicodedata.category(c) != "Mn"
+    )
 
 def tem_memoria(texto, quantidade):
     padrao = rf"\b{quantidade}\s*gb\s*(?:de\s*)?(?:ram|memoria ram)\b"
     return re.search(padrao, texto) is not None
 
 def tem_armazenamento(texto, quantidade):
-    padrao = rf"\b{quantidade}\s*gb\s*(?:de\s*)?(?:armazenamento|interno|rom)?\b"
+    padrao = rf"\b{quantidade}\s*gb\b"
     return re.search(padrao, texto) is not None
 
 def identificar_modelo(titulo):
@@ -77,7 +79,6 @@ def enviar_telegram(mensagem):
 
 def executar_apify():
     token = os.environ["APIFY_API_TOKEN"]
-
     headers = {"Authorization": f"Bearer {token}"}
 
     url = f"https://api.apify.com/v2/actor-tasks/{APIFY_TASK_ID}/runs"
@@ -96,7 +97,6 @@ def executar_apify():
     run_id = dados["id"]
     status = dados["status"]
 
-    # Aguarda a conclusao caso a tarefa ainda esteja executando
     for tentativa in range(30):
         if status in ["SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"]:
             break
@@ -115,12 +115,12 @@ def executar_apify():
         status = dados["status"]
 
     if status != "SUCCEEDED":
-        raise RuntimeError(f"A tarefa Apify terminou com status: {status}")
+        raise RuntimeError(f"Apify terminou com status: {status}")
 
     dataset_id = dados.get("defaultDatasetId")
 
     if not dataset_id:
-        raise RuntimeError("O Apify nao informou o Dataset.")
+        raise RuntimeError("Apify nao informou o Dataset.")
 
     print("Consulta concluida. Lendo resultados...")
 
@@ -137,47 +137,79 @@ def executar_apify():
 def main():
     produtos = executar_apify()
 
+    print(f"\nTOTAL DE RESULTADOS: {len(produtos)}")
+
     melhores_ofertas = {}
 
     for produto in produtos:
         titulo = produto.get("title", "")
+        moeda = str(produto.get("currency", "")).upper()
+        condicao = normalizar(produto.get("condition", ""))
+        loja_original = produto.get("merchant", "")
+        loja = normalizar(loja_original)
+
+        preco_texto = (
+            produto.get("priceNumeric")
+            or produto.get("price")
+        )
+
+        print("\n------------------------------")
+        print("PRODUTO:", titulo)
+        print("PRECO:", preco_texto)
+        print("LOJA:", loja_original)
+        print("MOEDA:", moeda)
+        print("CONDICAO:", condicao)
+
         modelo = identificar_modelo(titulo)
 
         if not modelo:
+            print("REJEITADO: modelo ou memoria nao identificados.")
             continue
 
-        moeda = str(produto.get("currency", "")).upper()
-        condicao = normalizar(produto.get("condition", ""))
-        loja = normalizar(produto.get("merchant", ""))
+        print("MODELO IDENTIFICADO:", modelo)
 
         try:
-            preco = float(
-                produto.get("priceNumeric")
-                or produto.get("price")
-            )
+            preco = float(preco_texto)
         except (TypeError, ValueError):
+            print("REJEITADO: preco invalido.")
             continue
 
-        if moeda != "BRL" or condicao != "new":
+        if moeda != "BRL":
+            print("REJEITADO: moeda diferente de BRL.")
             continue
 
-        if not any(loja == normalizar(x) for x in LOJAS_CONFIAVEIS):
+        if condicao != "new":
+            print("REJEITADO: condicao nao identificada como novo.")
+            continue
+
+        if not any(x in loja for x in LOJAS_CONFIAVEIS):
+            print("REJEITADO: loja fora da lista confiavel.")
             continue
 
         if preco <= 0 or preco > PRECO_ALVO[modelo]:
+            print("REJEITADO: preco acima do preco-alvo.")
             continue
 
         oferta = {
-    "titulo": titulo,
-    "preco": preco,
-    "loja": produto.get("merchant", ""),
-    "link": produto.get("url") or produto.get("productUrl") or produto.get("link") or "",
-}
+            "titulo": titulo,
+            "preco": preco,
+            "loja": loja_original,
+            "link": (
+                produto.get("url")
+                or produto.get("productUrl")
+                or produto.get("link")
+                or ""
+            ),
+        }
 
         atual = melhores_ofertas.get(modelo)
 
         if atual is None or preco < atual["preco"]:
             melhores_ofertas[modelo] = oferta
+
+        print("OFERTA VALIDA!")
+
+    print("\n========== RESUMO ==========")
 
     if not melhores_ofertas:
         print("Nenhuma oferta valida abaixo dos precos-alvo.")
@@ -185,17 +217,11 @@ def main():
 
     for modelo, oferta in melhores_ofertas.items():
         mensagem = (
-    f"OFERTA ENCONTRADA!\n\n"
-    f"Celular: {modelo}\n"
-    f"Produto: {oferta['titulo']}\n"
-    f"Preco: R$ {oferta['preco']:.2f}\n"
-    f"Loja: {oferta['loja']}\n"
-    f"Seu preco-alvo: R$ {PRECO_ALVO[modelo]:.2f}\n"
-    f"Link: {oferta['link'] or 'Link nao fornecido pelo Apify'}"
-)
-
-        enviar_telegram(mensagem)
-        print(f"Alerta enviado: {modelo}")
-
-if __name__ == "__main__":
-    main()
+            f"OFERTA ENCONTRADA!\n\n"
+            f"Celular: {modelo}\n"
+            f"Produto: {oferta['titulo']}\n"
+            f"Preco: R$ {oferta['preco']:.2f}\n"
+            f"Loja: {oferta['loja']}\n"
+            f"Seu preco-alvo: R$ {PRECO_ALVO[modelo]:.2f}\n"
+            f"Link: {oferta['link'] or 'Link nao fornecido pelo Apify'}"
+        )
