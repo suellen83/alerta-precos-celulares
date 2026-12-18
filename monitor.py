@@ -1,45 +1,199 @@
 import os
-import json
-import urllib.request
-from datetime import datetime, timezone
+import re
+import time
+import requests
+import unicodedata
 
-BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+# CONFIGURACAO
+APIFY_TASK_ID = "l7aZcoef5b0AyVmdP"
 
-CELULARES = [
-    {"nome": "Samsung Galaxy A57 256GB 8GB", "alvo": 2200},
-    {"nome": "Motorola Moto G86 256GB 8GB", "alvo": 1500},
-    {"nome": "Motorola Edge 60 Pro 512GB 12GB", "alvo": 2000},
-    {"nome": "Motorola Edge 70 Fusion 256GB 12GB", "alvo": 2300},
-    {"nome": "Samsung Galaxy S25 256GB 12GB", "alvo": 2500},
+PRECO_ALVO = {
+    "Galaxy A57": 2200,
+    "Moto G86": 1500,
+    "Edge 60 Pro": 2000,
+    "Edge 70 Fusion": 2300,
+    "Galaxy S25": 2500,
+}
+
+LOJAS_CONFIAVEIS = [
+    "magalu",
+    "casas bahia",
+    "amazon.com.br - retail",
+    "kabum!",
+    "motorola",
 ]
 
-LOJAS = [
-    "Amazon Brasil",
-    "Mercado Livre",
-    "Magazine Luiza",
-    "Casas Bahia",
-    "Fast Shop",
-    "Carrefour",
-    "Lojas oficiais das fabricantes",
-]
+def normalizar(texto):
+    texto = str(texto or "").lower()
+    texto = unicodedata.normalize("NFD", texto)
+    texto = "".join(c for c in texto if unicodedata.category(c) != "Mn")
+    return texto
+
+def tem_memoria(texto, quantidade):
+    padrao = rf"\b{quantidade}\s*gb\s*(?:de\s*)?ram\b"
+    return re.search(padrao, texto) is not None
+
+def tem_armazenamento(texto, quantidade):
+    padrao = rf"\b{quantidade}\s*gb\b"
+    return re.search(padrao, texto) is not None
+
+def identificar_modelo(titulo):
+    t = normalizar(titulo)
+
+    if "galaxy a57" in t and tem_armazenamento(t, 256) and tem_memoria(t, 8):
+        return "Galaxy A57"
+
+    if "g86" in t and "moto" in t and tem_armazenamento(t, 256) and tem_memoria(t, 8):
+        return "Moto G86"
+
+    if "edge 60 pro" in t and tem_armazenamento(t, 512) and tem_memoria(t, 12):
+        return "Edge 60 Pro"
+
+    if "edge 70 fusion" in t and tem_armazenamento(t, 256) and tem_memoria(t, 12):
+        return "Edge 70 Fusion"
+
+    if (
+        "galaxy s25" in t
+        and not any(x in t for x in ["fe", "plus", "ultra", "edge"])
+        and tem_armazenamento(t, 256)
+        and tem_memoria(t, 12)
+    ):
+        return "Galaxy S25"
+
+    return None
 
 def enviar_telegram(mensagem):
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    dados = json.dumps({
-        "chat_id": CHAT_ID,
-        "text": mensagem
-    }).encode("utf-8")
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    chat_id = os.environ["TELEGRAM_CHAT_ID"]
 
-    requisicao = urllib.request.Request(
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+
+    resposta = requests.post(
         url,
-        data=dados,
-        headers={"Content-Type": "application/json"}
+        json={"chat_id": chat_id, "text": mensagem},
+        timeout=30,
     )
+    resposta.raise_for_status()
 
-    with urllib.request.urlopen(requisicao) as resposta:
-        return json.load(resposta)
+def executar_apify():
+    token = os.environ["APIFY_API_TOKEN"]
 
-print("Monitor de preços preparado.")
-print("Celulares cadastrados:", len(CELULARES))
-print("Lojas previstas:", len(LOJAS))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    url = f"https://api.apify.com/v2/actor-tasks/{APIFY_TASK_ID}/runs"
+
+    print("Iniciando consulta no Apify...")
+
+    resposta = requests.post(
+        url,
+        headers=headers,
+        params={"waitForFinish": 300},
+        timeout=330,
+    )
+    resposta.raise_for_status()
+
+    dados = resposta.json()["data"]
+    run_id = dados["id"]
+    status = dados["status"]
+
+    # Aguarda a conclusao caso a tarefa ainda esteja executando
+    for tentativa in range(30):
+        if status in ["SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"]:
+            break
+
+        print("Aguardando Apify concluir...")
+        time.sleep(20)
+
+        consulta = requests.get(
+            f"https://api.apify.com/v2/actor-runs/{run_id}",
+            headers=headers,
+            timeout=30,
+        )
+        consulta.raise_for_status()
+
+        dados = consulta.json()["data"]
+        status = dados["status"]
+
+    if status != "SUCCEEDED":
+        raise RuntimeError(f"A tarefa Apify terminou com status: {status}")
+
+    dataset_id = dados.get("defaultDatasetId")
+
+    if not dataset_id:
+        raise RuntimeError("O Apify nao informou o Dataset.")
+
+    print("Consulta concluida. Lendo resultados...")
+
+    resultado = requests.get(
+        f"https://api.apify.com/v2/datasets/{dataset_id}/items",
+        headers=headers,
+        params={"clean": "true", "format": "json"},
+        timeout=60,
+    )
+    resultado.raise_for_status()
+
+    return resultado.json()
+
+def main():
+    produtos = executar_apify()
+
+    melhores_ofertas = {}
+
+    for produto in produtos:
+        titulo = produto.get("title", "")
+        modelo = identificar_modelo(titulo)
+
+        if not modelo:
+            continue
+
+        moeda = str(produto.get("currency", "")).upper()
+        condicao = normalizar(produto.get("condition", ""))
+        loja = normalizar(produto.get("merchant", ""))
+
+        try:
+            preco = float(
+                produto.get("priceNumeric")
+                or produto.get("price")
+            )
+        except (TypeError, ValueError):
+            continue
+
+        if moeda != "BRL" or condicao != "new":
+            continue
+
+        if not any(loja == normalizar(x) for x in LOJAS_CONFIAVEIS):
+            continue
+
+        if preco <= 0 or preco > PRECO_ALVO[modelo]:
+            continue
+
+        oferta = {
+            "titulo": titulo,
+            "preco": preco,
+            "loja": produto.get("merchant", ""),
+        }
+
+        atual = melhores_ofertas.get(modelo)
+
+        if atual is None or preco < atual["preco"]:
+            melhores_ofertas[modelo] = oferta
+
+    if not melhores_ofertas:
+        print("Nenhuma oferta valida abaixo dos precos-alvo.")
+        return
+
+    for modelo, oferta in melhores_ofertas.items():
+        mensagem = (
+            f"OFERTA ENCONTRADA!\n\n"
+            f"Celular: {modelo}\n"
+            f"Produto: {oferta['titulo']}\n"
+            f"Preco: R$ {oferta['preco']:.2f}\n"
+            f"Loja: {oferta['loja']}\n"
+            f"Seu preco-alvo: R$ {PRECO_ALVO[modelo]:.2f}"
+        )
+
+        enviar_telegram(mensagem)
+        print(f"Alerta enviado: {modelo}")
+
+if __name__ == "__main__":
+    main()
