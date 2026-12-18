@@ -168,10 +168,11 @@ def main():
             continue
 
         oferta = {
-            "titulo": titulo,
-            "preco": preco,
-            "loja": produto.get("merchant", ""),
-        }
+    "titulo": titulo,
+    "preco": preco,
+    "loja": produto.get("merchant", ""),
+    "link": produto.get("url") or produto.get("productUrl") or produto.get("link") or "",
+}
 
         atual = melhores_ofertas.get(modelo)
 
